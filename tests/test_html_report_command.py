@@ -56,19 +56,16 @@ class HtmlReportTrackerFieldTests(unittest.TestCase):
     column addition cannot silently vanish from the dashboard the way
     `deadline` did."""
 
-    # Derived, never copied: a header literal repeated in this file drifts in
-    # lockstep with the spec it polices - add a 15th column to apply.md and a
-    # stale hardcoded 14-column list still passes every comparison here (a
-    # 14-column string is a substring of a 15-column header). Reading the
-    # canonical line back from apply.md makes the simulated drift fail with a
-    # clean list diff naming the missing column instead.
-    CANONICAL_HEADER = re.search(
-        r"^\s*(date,company,[a-z_,]+)$",
-        (REPO_ROOT / ".claude" / "commands" / "apply.md").read_text(encoding="utf-8"),
-        re.M,
-    ).group(1).split(",")
-
     def test_step1_parses_every_canonical_tracker_column(self):
+        apply_command = REPO_ROOT / ".claude" / "commands" / "apply.md"
+        header = re.search(
+            r"^\s*(date,company,[a-z_,]+)$",
+            apply_command.read_text(encoding="utf-8"),
+            re.M,
+        )
+        self.assertIsNotNone(header, "apply.md lost the canonical tracker header line (date,company,...)")
+        canonical_fields = header.group(1).split(",")
+
         text = COMMAND_FILE.read_text(encoding="utf-8")
         match = re.search(
             r"Parse every row into a record with fields:\n\s+((?:`[^`]+`,?\s*)+)",
@@ -76,7 +73,7 @@ class HtmlReportTrackerFieldTests(unittest.TestCase):
         )
         self.assertIsNotNone(match, "Step 1 field enumeration not found")
         fields = [f.strip() for f in re.findall(r"`([^`]+)`", match.group(1))]
-        self.assertEqual(fields, self.CANONICAL_HEADER)
+        self.assertEqual(fields, canonical_fields)
 
     def test_step3_table_columns_include_deadline_after_date(self):
         """Date · Deadline order is the whole point of the change: the dashboard
@@ -150,7 +147,11 @@ class HtmlReportScriptTests(unittest.TestCase):
     """tools/html_report.py renders a fixture tracker safely and offline."""
 
     SCRIPT = REPO_ROOT / "tools" / "html_report.py"
-    HEADER = HtmlReportTrackerFieldTests.CANONICAL_HEADER
+    # Keep renderer fixtures usable even when the command's schema check fails.
+    HEADER = (
+        "date,company,sector,role,role_type,channel,status,contact_person,"
+        "fit_rating,notes,cv_file,cover_letter_file,source,deadline"
+    ).split(",")
 
     def render(self, rows, archives=None):
         with tempfile.TemporaryDirectory() as tmp:
