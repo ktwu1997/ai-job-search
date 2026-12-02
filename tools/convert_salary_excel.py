@@ -457,14 +457,19 @@ def main():
     print(f"Reading: {excel_path}")
     wb = openpyxl.load_workbook(excel_path, read_only=True, data_only=True)
 
-    all_companies = []
+    companies_by_location = {}
     for ws in wb.worksheets:
         print(f"  Parsing sheet: {ws.title}")
-        companies = parse_sheet(ws, sheet_label=ws.title)
-        all_companies.extend(companies)
+        for company in parse_sheet(ws, sheet_label=ws.title):
+            key = (company["company"], company["city"])
+            categories = companies_by_location.setdefault(key, company)["categories"]
+            for name, values in company["categories"].items():
+                # Keep the first reported observation when sheets repeat a category.
+                categories.setdefault(name, values)
 
     wb.close()
 
+    all_companies = list(companies_by_location.values())
     if not all_companies:
         print("Error: No data could be parsed from the Excel file.", file=sys.stderr)
         print("Make sure the Excel file has a header row with a 'Company'/'Firma' column.", file=sys.stderr)

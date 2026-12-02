@@ -42,6 +42,7 @@ class ConverterCLI(unittest.TestCase):
             first.append(["Café Étoile", "Paris", 12, "102,5"])
             second = book.create_sheet("Engineering")
             second.append(["Company", "City", "Engineering Count", "Engineering Index"])
+            second.append(["Acme Corp", "Copenhagen", 8, 112.5])
             second.append(["Other Corp", "Berlin", 8, 112.5])
             book.save(self.workbook)
         finally:
@@ -59,7 +60,8 @@ class ConverterCLI(unittest.TestCase):
         })
         self.assertEqual(data["companies"], [
             {"company": "Acme Corp", "city": "Copenhagen", "categories": {
-                "all_employees": {"count": 500, "index": 108.5}}},
+                "all_employees": {"count": 500, "index": 108.5},
+                "engineering": {"count": 8, "index": 112.5}}},
             {"company": "Café Étoile", "city": "Paris", "categories": {
                 "all_employees": {"count": 12, "index": 102.5}}},
             {"company": "Other Corp", "city": "Berlin", "categories": {
@@ -68,8 +70,33 @@ class ConverterCLI(unittest.TestCase):
         self.assertEqual(collect_validation_issues(data), ([], []))
         rendered = format_entry(data["companies"][0], data["metadata"])
         self.assertIn("All Employees", rendered)
+        self.assertIn("Engineering", rendered)
         self.assertIn("+8.5%", rendered)
         self.assertNotIn("N/A*", rendered)
+
+    def test_keeps_locations_separate_and_retains_the_first_category(self):
+        book = openpyxl.Workbook()
+        try:
+            header = ["Company", "City", "Count", "Index"]
+            book.active.append(header)
+            book.active.append(["Acme Corp", "Copenhagen", 500, 108.5])
+            second = book.create_sheet("Other data")
+            second.append(header)
+            second.append(["Acme Corp", "Copenhagen", 600, 109.5])
+            second.append(["Acme Corp", "Berlin", 25, 104.5])
+            book.save(self.workbook)
+        finally:
+            book.close()
+
+        result = self.run_converter()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        data = json.loads(self.output.read_text(encoding="utf-8"))
+        self.assertEqual(data["companies"], [
+            {"company": "Acme Corp", "city": "Copenhagen", "categories": {
+                "all_employees": {"count": 500, "index": 108.5}}},
+            {"company": "Acme Corp", "city": "Berlin", "categories": {
+                "all_employees": {"count": 25, "index": 104.5}}},
+        ])
 
     def test_workbook_without_salary_headers_fails_without_writing_output(self):
         book = openpyxl.Workbook()
