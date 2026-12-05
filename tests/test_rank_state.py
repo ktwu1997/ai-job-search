@@ -338,6 +338,20 @@ class Apply(RankStateCase):
         self.assertEqual(swept["unparseable_deadlines"], [])
         self.assertEqual(swept["unparseable_posted_dates"], [])
 
+    def test_apply_reports_malformed_stored_dates_for_rejected_scores(self):
+        original = entry(status="ranked", deadline="ASAP", posted_date="15.10.2026")
+        for result in (self._scored(scores={}), self._scored(language_gate="REJECT")):
+            with self.subTest(result=result):
+                self.write_state({"a": original})
+                out = self.run_tool("apply", "--results", self.results([result]), expect=1)
+                self.assertEqual([row["key"] for row in out["errors"]], ["a"])
+                self.assertEqual(self.read_state()["a"], original)
+                for field in ("deadline", "posted_date"):
+                    with self.subTest(field=field):
+                        self.assertEqual(out[f"unparseable_{field}s"], [
+                            {"key": "a", "portal": "linkedin-search", field: original[field]},
+                        ])
+
     def test_apply_reports_bad_stored_deadline_even_when_fresh_deadline_wins(self):
         self.write_state({"a": entry(deadline="ASAP", portal="jobindex-search")})
         out = self.run_tool("apply", "--results", self.results([self._scored(deadline="2026-09-04")]))
@@ -455,6 +469,19 @@ class Apply(RankStateCase):
                 self.assertEqual([row["key"] for row in out[expected]], ["a"])
                 self.assertEqual(self.read_state()["a"]["status"], expected)
                 self.assertEqual(self.read_state()["a"]["deadline"], fresh or stored)
+
+    def test_malformed_fresh_deadline_uses_a_valid_stored_deadline(self):
+        for deadline, status in (("2026-09-02", "expired"), ("2026-09-04", "ranked")):
+            with self.subTest(deadline=deadline):
+                self.write_state({"a": entry(deadline=deadline)})
+                result = self._scored(deadline="ASAP")
+                out = self.run_tool("apply", "--results", self.results([result]))
+                self.assertEqual([row["key"] for row in out[status]], ["a"])
+                self.assertEqual(self.read_state()["a"]["deadline"], deadline)
+                self.assertEqual(self.read_state()["a"]["status"], status)
+                if status == "ranked":
+                    self.assertEqual(out["ranked"][0]["deadline"], deadline)
+                    self.assertTrue(out["ranked"][0]["urgent"])
 
     def test_past_deadline_does_not_bypass_scoring_errors(self):
         for result in ({"key": "a", "status": "scored", "scores": {"technical": 80}},
@@ -778,6 +805,14 @@ class Unreachable(RankStateCase):
         self.assertEqual(out["unreachable"][0]["fetch_attempts"], 1)
         self.assertEqual(out["expired"], [])
         self.assertEqual(out["gave_up"], [])
+
+    def test_unreachable_result_reports_malformed_stored_posted_date(self):
+        self.write_state({"a": entry(posted_date="15.10.2026")})
+        out = self.fail_fetch("2026-09-03T09:00:00Z")
+        self.assertEqual([row["key"] for row in out["unreachable"]], ["a"])
+        self.assertEqual(out["unparseable_posted_dates"], [
+            {"key": "a", "portal": "linkedin-search", "posted_date": "15.10.2026"},
+        ])
 
     def test_unreachable_entries_are_selected_again_on_the_next_run(self):
         self.write_state(

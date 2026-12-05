@@ -344,6 +344,8 @@ def cmd_apply(args) -> int:
         if entry is None:
             errors.append({"key": key, "error": "no such key in seen_jobs.json"})
             continue
+        stored_deadline = parse_stored_date(key, entry, "deadline", unparseable_deadlines)
+        parse_stored_date(key, entry, "posted_date", unparseable_posted_dates)
 
         # A missing status is a score, as it always was; a misspelt one is an
         # error rather than a fall-through that reports a "missing score".
@@ -359,8 +361,7 @@ def cmd_apply(args) -> int:
             # posting is closed, whatever the fetch did: expire it, as the scored
             # path and rule 6 would, instead of retrying it and later listing it
             # as possibly live.
-            deadline = parse_stored_date(key, entry, "deadline", unparseable_deadlines)
-            if deadline is not None and deadline < today:
+            if stored_deadline is not None and stored_deadline < today:
                 entry["status"] = "expired"
                 for field in (*RETRY_FIELDS, "expired_reason"):
                     entry.pop(field, None)
@@ -422,19 +423,18 @@ def cmd_apply(args) -> int:
             )
             continue
 
-        # A missing deadline from the fresh fetch is not a correction to the
-        # stored date. Scored keys are excluded from the later sweep, so apply
-        # must retire a passed deadline before updating any ranking metadata.
-        parse_stored_date(key, entry, "posted_date", unparseable_posted_dates)
-        stored_deadline = parse_stored_date(key, entry, "deadline", unparseable_deadlines)
-        fresh_deadline = result.get("deadline")
-        parsed = parse_iso(fresh_deadline) if fresh_deadline else stored_deadline
-        if parsed is not None and parsed < today:
+        # A fresh date replaces the stored deadline only when it parses.
+        # Scored keys are excluded from the later sweep, so apply must retire
+        # a passed deadline before updating any ranking metadata.
+        raw_deadline = result.get("deadline")
+        fresh_deadline = parse_iso(raw_deadline)
+        effective_deadline = fresh_deadline or stored_deadline
+        if fresh_deadline is not None:
+            entry["deadline"] = raw_deadline
+        if effective_deadline is not None and effective_deadline < today:
             entry["status"] = "expired"
             for field in (*RETRY_FIELDS, "expired_reason"):
                 entry.pop(field, None)  # fetched after all: closed on its deadline
-            if fresh_deadline:
-                entry["deadline"] = fresh_deadline
             expired.append(
                 {"key": key, "title": entry.get("title"), "company": entry.get("company"), "url": entry.get("url")}
             )
@@ -455,11 +455,6 @@ def cmd_apply(args) -> int:
             entry.pop("language_note", None)
         else:
             entry["language_note"] = result.get("language_note")
-        # Absence is not a correction: a fetch that degraded to a listing page
-        # returns no deadline, and blanking a stored one would erase a real
-        # date and make the entry immortal to rule 6's sweep.
-        if fresh_deadline:
-            entry["deadline"] = fresh_deadline
         for field in ("strengths", "gaps"):
             value = result.get(field)
             if isinstance(value, list):
@@ -499,7 +494,7 @@ def cmd_apply(args) -> int:
                 "deadline": entry.get("deadline"),
                 "posted_date": entry.get("posted_date"),
                 "employment_type": entry.get("employment_type"),
-                "urgent": bool(parsed and today <= parsed <= today + timedelta(days=URGENT_DAYS)),
+                "urgent": bool(effective_deadline and today <= effective_deadline <= today + timedelta(days=URGENT_DAYS)),
                 "strengths": entry.get("strengths", []),
                 "gaps": entry.get("gaps", []),
                 "guard": entry.get("guard"),
