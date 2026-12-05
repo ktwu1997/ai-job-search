@@ -58,10 +58,12 @@ def check_skill(path: Path) -> None:
     if isinstance(allowed, str):
         allowed = [allowed]
     if not isinstance(allowed, list):
+        errors.append(f"{rel(path)}: allowed-tools must be a string or a list of strings")
         return
 
-    for entry in allowed:
+    for index, entry in enumerate(allowed, start=1):
         if not isinstance(entry, str):
+            errors.append(f"{rel(path)}: allowed-tools list item {index} must be a string")
             continue
         for match in re.finditer(r"bun run ([^\s)]+)", entry):
             target = match.group(1)

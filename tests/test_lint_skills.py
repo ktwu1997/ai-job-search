@@ -29,9 +29,10 @@ class LinterRepoFixture(unittest.TestCase):
         tools.mkdir()
         shutil.copy(LINTER_SCRIPT, tools / "lint_skills.py")
         # The Python-test CI job does not install PyYAML. Fall back to a stub
-        # for the simple key/value pairs and block lists these fixtures use.
+        # for the simple key/value pairs, block lists, and JSON values in these fixtures.
         if find_spec("yaml") is None:
             (tools / "yaml.py").write_text(
+                "import json\n"
                 "class YAMLError(Exception):\n"
                 "    pass\n"
                 "def safe_load(text):\n"
@@ -45,7 +46,11 @@ class LinterRepoFixture(unittest.TestCase):
                 "        elif ':' in line:\n"
                 "            key, _, value = line.partition(':')\n"
                 "            key = key.strip()\n"
-                "            result[key] = value.strip()\n"
+                "            value = value.strip()\n"
+                "            try:\n"
+                "                result[key] = json.loads(value)\n"
+                "            except ValueError:\n"
+                "                result[key] = value\n"
                 "    return result\n",
                 encoding="utf-8",
             )
@@ -151,6 +156,27 @@ class PortalAllowedToolsTests(LinterRepoFixture):
 
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("lint_skills: 1 failure(s)", result.stdout)
+        self.assertIn(f"allowed-tools references a missing file: {missing}", result.stdout)
+
+    def test_malformed_allowed_tools_values_fail(self):
+        for allowed in ({"Bash": f"bun run {self.cli} *"}, 42):
+            with self.subTest(allowed=allowed):
+                self.write_portal_skill(f" {json.dumps(allowed)}")
+                result = run_linter(self.root)
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn(
+                    f"{self.portal}/SKILL.md: allowed-tools must be a string or a list of strings",
+                    result.stdout,
+                )
+
+    def test_yaml_list_reports_non_string_entries_and_still_checks_paths(self):
+        missing = f"{self.portal}/cli/src/missing.ts"
+        self.write_portal_skill(f" {json.dumps([42, f'Bash(bun run {missing} *)'])}")
+
+        result = run_linter(self.root)
+
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn(f"{self.portal}/SKILL.md: allowed-tools list item 1 must be a string", result.stdout)
         self.assertIn(f"allowed-tools references a missing file: {missing}", result.stdout)
 
 
